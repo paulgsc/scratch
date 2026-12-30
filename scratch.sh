@@ -13,7 +13,7 @@
 #
 # Except in the DIR `scratch keep` is given, nothing is written outside one
 # directory under $XDG_RUNTIME_DIR (tmpfs), and every command that makes one
-# removes it on exit.
+# removes it on exit, unless it is killed outright.
 
 EDITION="${SCRATCH_EDITION:-2024}"
 # Extra clippy flags, e.g. SCRATCH_CLIPPY="-W clippy::pedantic".
@@ -149,8 +149,8 @@ cmd_run() {
     (
       trap - EXIT
       while kill -0 "$SCRATCH_WATCHER" && kill -0 $$; do sleep 0.5; done
-      kill -KILL "${RUN_PIDS[0]}"
       rm -rf "$out"
+      kill -KILL 0 # watchexec gives each run a group of its own: the program, what it started, and this
     ) 2>/dev/null &
     RUN_PIDS+=($!)
   fi

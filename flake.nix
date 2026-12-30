@@ -69,6 +69,19 @@
         echo '// mine' > kept/main.rs
         scratch keep kept
         [ "$(cat kept/main.rs)" = '// mine' ]
+        mkdir own; echo mine > own/rust-project.json
+        if scratch keep own; then exit 1; fi
+        [ "$(ls own; cat own/rust-project.json)" = "$(printf 'rust-project.json\nmine')" ]
+        # A program that never ends goes when `scratch run` is told to stop.
+        printf 'fn main() { println!("up"); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }\n' > forever.rs
+        scratch run forever.rs > up & run=$!
+        for _ in $(seq 100); do grep -q up up && break; sleep 0.1; done
+        grep -q up up
+        kill -TERM $run; wait $run || true
+        # The builder sees only its own processes. Each is named by its command's path.
+        for p in /proc/[0-9]*; do
+          case "$(tr '\0' ' ' 2>/dev/null < $p/cmdline)" in */scratch.*/bin\ *) echo "still running: $p"; exit 1 ;; esac
+        done
         touch $out
       '';
 

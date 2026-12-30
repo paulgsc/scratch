@@ -101,6 +101,13 @@ cmd_check() {
     --emit=metadata --out-dir "$out" "${CLIPPY_FLAGS[@]}" "$file"
 }
 
+RUN_DIR=""
+RUN_PIDS=()
+cleanup_run() {
+  if [ ${#RUN_PIDS[@]} -gt 0 ]; then kill -KILL "${RUN_PIDS[@]}" 2>/dev/null || true; fi
+  rm -rf "$RUN_DIR"
+}
+
 cmd_run() {
   local target=${1:?usage: scratch run FILE [ARGS...]} file out color=never status
   shift
@@ -117,8 +124,8 @@ cmd_run() {
   [ -t 2 ] && color=always
 
   out=$(mkscratch)
-  # shellcheck disable=SC2064 # expand $out now
-  trap "rm -rf '$out'" EXIT
+  RUN_DIR=$out
+  trap cleanup_run EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
 
@@ -132,13 +139,29 @@ cmd_run() {
   fi
   echo "── run" >&2
   set +e
-  RUST_BACKTRACE=${RUST_BACKTRACE:-1} "$out/bin" "$@"
+  # In the background, with this stdin: bash runs no trap while it waits on a
+  # foreground child.
+  RUST_BACKTRACE=${RUST_BACKTRACE:-1} "$out/bin" "$@" <&0 &
+  RUN_PIDS=($!)
+  if [ -n "${SCRATCH_WATCHER:-}" ]; then
+    # watchexec, told to stop, kills this shell outright, and no trap runs. So
+    # something else ends the program, and tidies up, once this or the watch goes.
+    (
+      trap - EXIT
+      while kill -0 "$SCRATCH_WATCHER" && kill -0 $$; do sleep 0.5; done
+      kill -KILL "${RUN_PIDS[0]}"
+      rm -rf "$out"
+    ) 2>/dev/null &
+    RUN_PIDS+=($!)
+  fi
+  wait "${RUN_PIDS[0]}"
   status=$?
   set -e
   echo "── exit $status" >&2
   return "$status"
 }
 
+WATCHEXEC=""
 cmd_watch() {
   local target=${1:-.} dir
   if [ -d "$target" ]; then dir=$target; else dir=$(dirname "$target"); fi
@@ -149,15 +172,15 @@ cmd_watch() {
   # watchexec outlives a SIGHUP (a closed tmux pane), so it runs as a child
   # this shell kills on the way out, and the shell leaves when the pane goes
   # (HUP), on ^C, or once the scratch dir itself is gone.
-  watchexec --restart --clear --quiet --exts rs --watch "$dir" \
-    -- scratch run "$target" &
-  local wpid=$!
-  # shellcheck disable=SC2064 # expand $wpid now
-  trap "kill $wpid 2>/dev/null || true" EXIT
+  # The traps come first: a pane closed as it opens must not leave it behind.
+  trap 'if [ -n "$WATCHEXEC" ]; then kill "$WATCHEXEC" 2>/dev/null || true; fi' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  while [ -d "$dir" ] && kill -0 "$wpid" 2>/dev/null; do sleep 1; done
+  SCRATCH_WATCHER=$$ watchexec --restart --clear --quiet --exts rs --watch "$dir" \
+    -- scratch run "$target" &
+  WATCHEXEC=$!
+  while [ -d "$dir" ] && kill -0 "$WATCHEXEC" 2>/dev/null; do sleep 1; done
 }
 
 # Globals, not locals: the EXIT trap runs after open_in has returned.
@@ -211,6 +234,9 @@ cmd_new() {
 
 cmd_keep() {
   local dir=${1:?usage: scratch keep DIR}
+  if [ -e "$dir/rust-project.json" ] && [ ! -e "$dir/$MARKER" ]; then
+    die "$dir has a rust-project.json of its own, which scratch would replace; use another folder"
+  fi
   mkdir -p -- "$dir"
   dir=$(realpath -- "$dir")
   leave_cleanly

@@ -27,7 +27,7 @@ kept.** Copy anything worth keeping somewhere else first, or use `scratch keep`.
 | | |
 |---|---|
 | `scratch` | the above |
-| `scratch keep DIR` | the same in DIR, and DIR is kept. It is made if it isn't there, a `main.rs` already in it is opened as it is, and closing deletes nothing. |
+| `scratch keep DIR` | the same in DIR, and DIR is kept. It is made if it isn't there, a `main.rs` already in it is opened as it is, and closing deletes nothing. It adds a `.scratch` marker and a `rust-project.json`, and refuses a folder that has a `rust-project.json` of its own. |
 | `scratch run FILE [ARGS]` | compile with rustc + clippy lints (edition 2024), then run it if it compiles. The binary goes to a temp dir that is removed afterwards. Works on any `.rs` with a `main`. |
 | `scratch watch [PATH]` | `scratch run` again on every save of a `.rs` file beside PATH. A save restarts a program that is still running. |
 | `scratch check FILE\|-` | compile and lint only, printing rustc's JSON diagnostics (what the editor runs). |

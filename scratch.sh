@@ -102,10 +102,14 @@ cmd_check() {
 }
 
 RUN_DIR=""
-RUN_PIDS=()
+RUN_CUT="" # set when it is told to stop
 cleanup_run() {
-  if [ ${#RUN_PIDS[@]} -gt 0 ]; then kill -KILL "${RUN_PIDS[@]}" 2>/dev/null || true; fi
+  local pid
   rm -rf "$RUN_DIR"
+  # watchexec gives each run a group of its own: the program, what it started, and this.
+  if [ -n "$RUN_CUT" ] && [ -n "${SCRATCH_WATCHER:-}" ]; then kill -KILL 0; fi
+  # Asked of bash, which knows a child from the moment it is one.
+  for pid in $(jobs -p); do kill -KILL "$pid" 2>/dev/null || true; done
 }
 
 cmd_run() {
@@ -126,8 +130,8 @@ cmd_run() {
   out=$(mkscratch)
   RUN_DIR=$out
   trap cleanup_run EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM HUP
+  trap 'RUN_CUT=1; exit 130' INT
+  trap 'RUN_CUT=1; exit 143' TERM HUP
 
   echo "── $(basename "$file") · rustc + clippy ($(date +%T))" >&2
   # clippy-driver *is* rustc with clippy's lints registered: one pass compiles,
@@ -139,22 +143,21 @@ cmd_run() {
   fi
   echo "── run" >&2
   set +e
-  # In the background, with this stdin: bash runs no trap while it waits on a
-  # foreground child.
-  RUST_BACKTRACE=${RUST_BACKTRACE:-1} "$out/bin" "$@" <&0 &
-  RUN_PIDS=($!)
   if [ -n "${SCRATCH_WATCHER:-}" ]; then
     # watchexec, told to stop, kills this shell outright, and no trap runs. So
-    # something else ends the program, and tidies up, once this or the watch goes.
+    # something else tidies up once this or the watch goes. It is there before
+    # the program is, so that none can start unseen.
     (
       trap - EXIT
       while kill -0 "$SCRATCH_WATCHER" && kill -0 $$; do sleep 0.5; done
       rm -rf "$out"
-      kill -KILL 0 # watchexec gives each run a group of its own: the program, what it started, and this
+      kill -KILL 0
     ) 2>/dev/null &
-    RUN_PIDS+=($!)
   fi
-  wait "${RUN_PIDS[0]}"
+  # In the background, with this stdin: bash runs no trap while it waits on a
+  # foreground child.
+  RUST_BACKTRACE=${RUST_BACKTRACE:-1} "$out/bin" "$@" <&0 &
+  wait $!
   status=$?
   set -e
   echo "── exit $status" >&2

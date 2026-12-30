@@ -69,12 +69,11 @@
         echo '// mine' > kept/main.rs
         scratch keep kept
         [ "$(cat kept/main.rs)" = '// mine' ]
-        # Any folder's name, and no file of theirs touched.
+        # A name with a quote and a backslash in it, and no file of theirs touched.
         odd='a "b\c'; mkdir "$odd"; echo mine > "$odd/rust-project.json.new"
         scratch keep "$odd"
         [ "$(jq -r '.crates[0].root_module' "$odd/rust-project.json")" = "$PWD/$odd/main.rs" ]
         [ "$(cat "$odd/rust-project.json.new")" = mine ]
-        [ -z "$(find "$odd" -name '.rust-project*')" ]
         mkdir own; echo mine > own/rust-project.json
         if scratch keep own; then exit 1; fi
         [ "$(ls own; cat own/rust-project.json)" = "$(printf 'rust-project.json\nmine')" ]

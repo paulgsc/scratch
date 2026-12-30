@@ -66,10 +66,9 @@ json_text() {
 # and the editor runs `scratch check -` for rustc + clippy itself
 # (paulgsc/dotfiles pkgs/vim/scratch.vim).
 write_project() {
-  local dir=$1 sysroot first=1 f new
+  local dir=$1 sysroot first=1 f text
   sysroot=$(json_text "$(rustc --print sysroot)")
-  new=$(mktemp "$dir/.rust-project.XXXXXX") # a name of its own: a kept folder is theirs
-  {
+  text=$(
     printf '{\n  "sysroot": "%s",\n' "$sysroot"
     printf '  "sysroot_src": "%s/lib/rustlib/src/rust/library",\n' "$sysroot"
     printf '  "crates": ['
@@ -80,12 +79,11 @@ write_project() {
       printf '\n    {"display_name": "%s", "root_module": "%s", "edition": "%s", "deps": [], "is_workspace_member": true, "cfg": []}' \
         "$(json_text "$(basename "$f" .rs)")" "$(json_text "$f")" "$EDITION"
     done
-    printf '\n  ]\n}\n'
-  } >"$new"
-  if cmp -s "$new" "$dir/rust-project.json"; then
-    rm -f "$new"
-  else
-    mv -f "$new" "$dir/rust-project.json"
+    printf '\n  ]\n}'
+  )
+  if [ ! -f "$dir/rust-project.json" ] || [ "$(cat "$dir/rust-project.json")" != "$text" ]; then
+    # Straight into place: a kept folder is theirs, and no half-made file is left in it.
+    printf '%s\n' "$text" >"$dir/rust-project.json"
   fi
 }
 
@@ -171,6 +169,12 @@ cmd_run() {
   return "$status"
 }
 
+# The pane that opened this one, if one did, is still there. It may go before it
+# could note this one to close, and a kept folder never goes to say so.
+opener_there() {
+  [ -z "${SCRATCH_OPENER:-}" ] || [[ $'\n'$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)$'\n' == *$'\n'"$SCRATCH_OPENER"$'\n'* ]]
+}
+
 WATCHEXEC=""
 cmd_watch() {
   local target=${1:-.} dir
@@ -190,7 +194,7 @@ cmd_watch() {
   SCRATCH_WATCHER=$$ watchexec --restart --clear --quiet --exts rs --watch "$dir" \
     -- scratch run "$target" &
   WATCHEXEC=$!
-  while [ -d "$dir" ] && kill -0 "$WATCHEXEC" 2>/dev/null; do sleep 1; done
+  while [ -d "$dir" ] && opener_there && kill -0 "$WATCHEXEC" 2>/dev/null; do sleep 1; done
 }
 
 # Globals, not locals: the EXIT trap runs after open_in has returned.
@@ -198,7 +202,6 @@ GONE_AFTER="" # the directory to delete on the way out, if any
 WATCH_PANE=""
 cleanup() {
   if [ -n "$GONE_AFTER" ]; then rm -rf "$GONE_AFTER"; fi
-  # Killed here, since only a deleted dir makes the watch pane leave on its own.
   if [ -n "$WATCH_PANE" ]; then tmux kill-pane -t "$WATCH_PANE" 2>/dev/null || true; fi
 }
 
@@ -218,7 +221,7 @@ open_in() {
     # hand it this PATH so it sees the toolchain and `scratch`. Beside this
     # pane, which may not be the one in front by now.
     WATCH_PANE=$(tmux split-window -h -d -l 45% -P -F '#{pane_id}' \
-      ${TMUX_PANE:+-t "$TMUX_PANE"} -c "$dir" -e "PATH=$PATH" -- scratch watch "$dir")
+      ${TMUX_PANE:+-t "$TMUX_PANE"} -c "$dir" -e "PATH=$PATH" -e "SCRATCH_OPENER=${TMUX_PANE:-}" -- scratch watch "$dir")
   else
     echo "scratch: not in tmux; in vim, <leader>r (or :make) compiles and runs" >&2
   fi

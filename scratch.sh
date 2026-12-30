@@ -3,14 +3,17 @@
 #   scratch               new scratch dir in tmpfs, vim on main.rs, and (inside
 #                         tmux) a pane beside it that recompiles on every save.
 #                         Quit vim (or close the window) and the dir is gone.
+#   scratch keep DIR      the same, in DIR, which is kept: made if it isn't there,
+#                         its main.rs written only if it has none, never deleted
 #   scratch run FILE      compile FILE with rustc + clippy lints, run it on success
 #   scratch watch [PATH]  `scratch run` again on every save of a .rs in PATH's dir
 #                         (PATH a dir: the .rs saved last)
 #   scratch check FILE|-  compile + lint only (- reads stdin), rustc's JSON
 #                         diagnostics on stderr: the editor's lint as you type
 #
-# Nothing is written outside one directory under $XDG_RUNTIME_DIR (tmpfs), and
-# every command that makes one removes it on exit.
+# Except in the DIR `scratch keep` is given, nothing is written outside one
+# directory under $XDG_RUNTIME_DIR (tmpfs), and every command that makes one
+# removes it on exit.
 
 EDITION="${SCRATCH_EDITION:-2024}"
 # Extra clippy flags, e.g. SCRATCH_CLIPPY="-W clippy::pedantic".
@@ -22,6 +25,8 @@ usage() {
 scratch               new scratch dir in tmpfs, vim on main.rs and (inside tmux)
                       a pane beside it that recompiles, lints and runs on save;
                       quit vim or close the window and the dir is gone
+scratch keep DIR      the same in DIR, which is kept: an existing main.rs is
+                      opened as it is
 scratch run FILE|DIR  compile with rustc + clippy lints, run on success
                       (DIR: the .rs saved last)
 scratch watch [PATH]  `scratch run PATH` again on every save of a .rs beside it
@@ -155,34 +160,32 @@ cmd_watch() {
   while [ -d "$dir" ] && kill -0 "$wpid" 2>/dev/null; do sleep 1; done
 }
 
-# Globals, not locals: the EXIT trap runs after cmd_new has returned.
-NEW_DIR=""
-NEW_PANE=""
-cleanup_new() {
-  if [ -n "$NEW_DIR" ]; then rm -rf "$NEW_DIR"; fi
-  # The watch pane also leaves on its own once the dir is gone.
-  if [ -n "$NEW_PANE" ]; then tmux kill-pane -t "$NEW_PANE" 2>/dev/null || true; fi
+# Globals, not locals: the EXIT trap runs after open_in has returned.
+GONE_AFTER="" # the directory to delete on the way out, if any
+WATCH_PANE=""
+cleanup() {
+  if [ -n "$GONE_AFTER" ]; then rm -rf "$GONE_AFTER"; fi
+  # Killed here, since only a deleted dir makes the watch pane leave on its own.
+  if [ -n "$WATCH_PANE" ]; then tmux kill-pane -t "$WATCH_PANE" 2>/dev/null || true; fi
 }
 
-cmd_new() {
-  local dir
-  trap cleanup_new EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  dir=$(mkscratch)
-  NEW_DIR=$dir
-
+# vim on DIR's main.rs, with the watch pane beside it.
+open_in() {
+  local dir=$1
   touch "$dir/$MARKER"
-  printf 'fn main() {\n    \n}\n' >"$dir/main.rs"
+  # -L too: a dangling link is still theirs, and writing would follow it.
+  if [ ! -e "$dir/main.rs" ] && [ ! -L "$dir/main.rs" ]; then
+    printf 'fn main() {\n    \n}\n' >"$dir/main.rs"
+  fi
   write_project "$dir"
   cd "$dir"
 
   if [ -n "${TMUX:-}" ] && command -v tmux >/dev/null; then
     # A new pane starts from the tmux server's environment, not this shell's:
-    # hand it this PATH so it sees the toolchain and `scratch`.
-    NEW_PANE=$(tmux split-window -h -d -l 45% -P -F '#{pane_id}' -c "$dir" \
-      -e "PATH=$PATH" "scratch watch '$dir'")
+    # hand it this PATH so it sees the toolchain and `scratch`. Beside this
+    # pane, which may not be the one in front by now.
+    WATCH_PANE=$(tmux split-window -h -d -l 45% -P -F '#{pane_id}' \
+      ${TMUX_PANE:+-t "$TMUX_PANE"} -c "$dir" -e "PATH=$PATH" -- scratch watch "$dir")
   else
     echo "scratch: not in tmux; in vim, <leader>r (or :make) compiles and runs" >&2
   fi
@@ -193,8 +196,30 @@ cmd_new() {
   "${SCRATCH_EDITOR:-vim}" "$dir/main.rs" || true
 }
 
+leave_cleanly() {
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+cmd_new() {
+  leave_cleanly
+  GONE_AFTER=$(mkscratch)
+  open_in "$GONE_AFTER"
+}
+
+cmd_keep() {
+  local dir=${1:?usage: scratch keep DIR}
+  mkdir -p -- "$dir"
+  dir=$(realpath -- "$dir")
+  leave_cleanly
+  open_in "$dir"
+}
+
 case "${1:-new}" in
 new) cmd_new ;;
+keep) shift; cmd_keep "$@" ;;
 run) shift; cmd_run "$@" ;;
 watch) shift; cmd_watch "$@" ;;
 check) shift; cmd_check "$@" ;;

@@ -61,6 +61,14 @@
         printf 'fn main() { println!("ok {}", 6 * 7); }\n' > hello.rs
         scratch run hello.rs | tee out
         grep -q 'ok 42' out
+
+        # `keep` keeps: an existing main.rs is opened as it is, and nothing is deleted.
+        export SCRATCH_EDITOR=true
+        scratch keep kept
+        grep -q 'fn main' kept/main.rs
+        echo '// mine' > kept/main.rs
+        scratch keep kept
+        [ "$(cat kept/main.rs)" = '// mine' ]
         touch $out
       '';
 

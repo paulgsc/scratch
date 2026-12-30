@@ -56,7 +56,7 @@
         scratchpad = shell;
         default = shell;
       };
-      checks.scratch = pkgs.runCommand "scratch-smoke" {nativeBuildInputs = [scratch];} ''
+      checks.scratch = pkgs.runCommand "scratch-smoke" {nativeBuildInputs = [scratch pkgs.jq];} ''
         export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
         printf 'fn main() { println!("ok {}", 6 * 7); }\n' > hello.rs
         scratch run hello.rs | tee out
@@ -69,6 +69,12 @@
         echo '// mine' > kept/main.rs
         scratch keep kept
         [ "$(cat kept/main.rs)" = '// mine' ]
+        # Any folder's name, and no file of theirs touched.
+        odd='a "b\c'; mkdir "$odd"; echo mine > "$odd/rust-project.json.new"
+        scratch keep "$odd"
+        [ "$(jq -r '.crates[0].root_module' "$odd/rust-project.json")" = "$PWD/$odd/main.rs" ]
+        [ "$(cat "$odd/rust-project.json.new")" = mine ]
+        [ -z "$(find "$odd" -name '.rust-project*')" ]
         mkdir own; echo mine > own/rust-project.json
         if scratch keep own; then exit 1; fi
         [ "$(ls own; cat own/rust-project.json)" = "$(printf 'rust-project.json\nmine')" ]

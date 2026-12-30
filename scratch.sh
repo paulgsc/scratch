@@ -52,6 +52,12 @@ mkscratch() {
   die "no writable temp directory"
 }
 
+# $1 as it stands inside a JSON string.
+json_text() {
+  local text=${1//\\/\\\\}
+  printf '%s' "${text//\"/\\\"}"
+}
+
 # rust-analyzer with no Cargo.toml: one crate per top-level .rs file, std from
 # the toolchain's rust-src.  Rewritten (only when it changes) by every
 # `scratch run`, so a new file in the dir is a crate by its next save.
@@ -60,8 +66,9 @@ mkscratch() {
 # and the editor runs `scratch check -` for rustc + clippy itself
 # (paulgsc/dotfiles pkgs/vim/scratch.vim).
 write_project() {
-  local dir=$1 sysroot first=1 f
-  sysroot=$(rustc --print sysroot)
+  local dir=$1 sysroot first=1 f new
+  sysroot=$(json_text "$(rustc --print sysroot)")
+  new=$(mktemp "$dir/.rust-project.XXXXXX") # a name of its own: a kept folder is theirs
   {
     printf '{\n  "sysroot": "%s",\n' "$sysroot"
     printf '  "sysroot_src": "%s/lib/rustlib/src/rust/library",\n' "$sysroot"
@@ -71,14 +78,14 @@ write_project() {
       [ $first = 1 ] || printf ','
       first=0
       printf '\n    {"display_name": "%s", "root_module": "%s", "edition": "%s", "deps": [], "is_workspace_member": true, "cfg": []}' \
-        "$(basename "$f" .rs)" "$f" "$EDITION"
+        "$(json_text "$(basename "$f" .rs)")" "$(json_text "$f")" "$EDITION"
     done
     printf '\n  ]\n}\n'
-  } >"$dir/rust-project.json.new"
-  if cmp -s "$dir/rust-project.json.new" "$dir/rust-project.json"; then
-    rm -f "$dir/rust-project.json.new"
+  } >"$new"
+  if cmp -s "$new" "$dir/rust-project.json"; then
+    rm -f "$new"
   else
-    mv -f "$dir/rust-project.json.new" "$dir/rust-project.json"
+    mv -f "$new" "$dir/rust-project.json"
   fi
 }
 

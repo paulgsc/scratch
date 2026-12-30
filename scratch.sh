@@ -106,6 +106,19 @@ cmd_check() {
     --emit=metadata --out-dir "$out" "${CLIPPY_FLAGS[@]}" "$file"
 }
 
+# With SCRATCH_LOG set, a line there for each run as it starts, and one as it ends:
+#   TIME BOOT UPTIME run SHA256 NAME
+#   TIME BOOT UPTIME ran STARTED STATUS SHA256 NAME
+# TIME is the clock's, UPTIME and STARTED the machine's seconds since it booted (which
+# setting the clock doesn't move), STATUS the program's or 1 for a failed compile, and
+# SHA256 the file's. Never what the file says. A run that is stopped has no second line.
+uptime_now() { cut -d' ' -f1 /proc/uptime 2>/dev/null || true; } # macOS has none, and keeps no log
+note() { # UPTIME, then the rest
+  if [ -n "${SCRATCH_LOG:-}" ]; then
+    echo "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ) $(cat /proc/sys/kernel/random/boot_id) $*" >>"$SCRATCH_LOG" || true
+  fi
+}
+
 RUN_DIR=""
 RUN_CUT="" # set when it is told to stop
 cleanup_run() {
@@ -118,7 +131,7 @@ cleanup_run() {
 }
 
 cmd_run() {
-  local target=${1:?usage: scratch run FILE [ARGS...]} file out color=never status
+  local target=${1:?usage: scratch run FILE [ARGS...]} file out color=never status began="" what=""
   shift
   if [ -d "$target" ]; then
     file=$(latest_rs "$target")
@@ -131,6 +144,11 @@ cmd_run() {
   # A file in a scratch dir may be new: tell rust-analyzer about it.
   if [ -e "$(dirname "$file")/$MARKER" ]; then write_project "$(dirname "$file")"; fi
   [ -t 2 ] && color=always
+  if [ -n "${SCRATCH_LOG:-}" ]; then
+    began=$(uptime_now)
+    what="$(sha256sum <"$file" | cut -d' ' -f1) $(basename "$file")"
+    note "$began" run "$what"
+  fi
 
   out=$(mkscratch)
   RUN_DIR=$out
@@ -144,6 +162,7 @@ cmd_run() {
   if ! clippy-driver --edition "$EDITION" --crate-type bin --color "$color" \
     -C debuginfo=1 -o "$out/bin" "${CLIPPY_FLAGS[@]}" "$file"; then
     echo "── compile failed" >&2
+    note "$(uptime_now)" ran "$began" 1 "$what"
     return 1
   fi
   echo "── run" >&2
@@ -166,6 +185,7 @@ cmd_run() {
   status=$?
   set -e
   echo "── exit $status" >&2
+  note "$(uptime_now)" ran "$began" "$status" "$what"
   return "$status"
 }
 
@@ -221,7 +241,8 @@ open_in() {
     # hand it this PATH so it sees the toolchain and `scratch`. Beside this
     # pane, which may not be the one in front by now.
     WATCH_PANE=$(tmux split-window -h -d -l 45% -P -F '#{pane_id}' \
-      ${TMUX_PANE:+-t "$TMUX_PANE"} -c "$dir" -e "PATH=$PATH" -e "SCRATCH_OPENER=${TMUX_PANE:-}" -- scratch watch "$dir")
+      ${TMUX_PANE:+-t "$TMUX_PANE"} -c "$dir" -e "PATH=$PATH" -e "SCRATCH_OPENER=${TMUX_PANE:-}" \
+      -e "SCRATCH_LOG=${SCRATCH_LOG:-}" -- scratch watch "$dir")
   else
     echo "scratch: not in tmux; in vim, <leader>r (or :make) compiles and runs" >&2
   fi

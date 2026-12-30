@@ -42,6 +42,10 @@ lints and links. Extra lints come from `SCRATCH_CLIPPY`, for example
 `SCRATCH_EDITION`. Only `std` is available: there are no crates.io
 dependencies.
 
+With `SCRATCH_LOG` set to a file, each run is noted there: when, how it ended, and the source
+file's name and hash, never what it says (`note` in `scratch.sh` has the format). A reading in paulgsc/dotfiles uses it to work out how
+long an exercise was worked on.
+
 ## The toolchain
 
 The toolchain lives only in this flake's dev shell

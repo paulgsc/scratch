@@ -77,6 +77,12 @@
         mkdir own; echo mine > own/rust-project.json
         if scratch keep own; then exit 1; fi
         [ "$(ls own; cat own/rust-project.json)" = "$(printf 'rust-project.json\nmine')" ]
+        # The log says that it ran, how it ended, and nothing of what it is.
+        printf 'fn main() { panic!("SECRET") }\n' > fails.rs; echo 'no SECRET' > broken.rs
+        for f in hello fails broken; do SCRATCH_LOG=$PWD/log scratch run $f.rs || true; done
+        [ "$(awk '{print $4, $NF, ($4 == "ran" ? $6 : "")}' log | paste -sd, | tr -s ' ')" = "run hello.rs ,ran hello.rs 0,run fails.rs ,ran fails.rs 101,run broken.rs ,ran broken.rs 1" ]
+        ! grep -q SECRET log || exit 1
+        [ "$(awk '$4 == "run" {print $3}' log)" = "$(awk '$4 == "ran" {print $5}' log)" ]
         # A program that never ends goes when `scratch run` is told to stop.
         printf 'fn main() { println!("up"); loop { std::thread::sleep(std::time::Duration::from_secs(1)); } }\n' > forever.rs
         scratch run forever.rs > up & run=$!
